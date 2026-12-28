@@ -13,6 +13,15 @@ A frontend-only React demo of a complete equipment maintenance workflow for a fi
 7. **Authorised equipment release**: production acceptance, quality approval
 8. **Close work order**: downtime, reliability (MTBF, MTTR, availability), asset history
 
+## Simulation
+
+The **Workflow** view lays out the eight stages as a live flow chart, showing each open work order in the stage it has reached and the average time each step takes. The slowest step is marked.
+
+- **Plant simulator**: speeds up time (5 min, 20 min or 1 hour per second), raises random breakdowns and has each role complete its step, so orders flow through on their own. About 1 in 5 functional tests fails, sending the order back to repair.
+- **Inject breakdown**: raises a fault on a chosen machine.
+- **Walk through one work order**: animates a single order from request to close with its panel open, for presenting.
+- **Plant floor**: live output of each machine against its sample rated output, and output lost to downtime.
+
 ## Assets
 
 Tube Filler, Vial Filler, Bottle Filler, Bottle Packer, Vial Packer, 30ml Filler and Biotools. Each has a QR tag on the **Assets** view; "Scan QR and report a fault" opens a request with the asset and location filled in.

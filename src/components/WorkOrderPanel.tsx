@@ -23,7 +23,7 @@ function summary(i: number, d: StageData | undefined): string {
   return '';
 }
 
-export function WorkOrderPanel({ wo, orders, dispatch, onClose }: { wo: WorkOrder; orders: WorkOrder[]; dispatch: Dispatch; onClose: () => void }) {
+export function WorkOrderPanel({ wo, orders, dispatch, onClose, touring }: { wo: WorkOrder; orders: WorkOrder[]; dispatch: Dispatch; onClose: () => void; touring?: boolean }) {
   const a = assetById(wo.assetId);
   const ref = useRef<HTMLDivElement>(null);
   const open = wo.status === 'open' && wo.stage < 7;
@@ -60,6 +60,11 @@ export function WorkOrderPanel({ wo, orders, dispatch, onClose }: { wo: WorkOrde
           <div><span>Cost</span><strong>{money(repairCost(wo.data[4]))}</strong></div>
         </div>
 
+        {touring && (
+          <div className="tour" role="status">
+            <strong>Walkthrough</strong> Each role completes its step in turn: {STAGES[Math.min(wo.stage + 1, 7)].role} is working on step {Math.min(wo.stage + 2, 8)} of 8.
+          </div>
+        )}
         <ol className="steps">
           {STAGES.map((s, i) => {
             const done = wo.data[i] !== undefined && i <= wo.stage;
@@ -75,7 +80,8 @@ export function WorkOrderPanel({ wo, orders, dispatch, onClose }: { wo: WorkOrde
                   </div>
                   {rejected ? <p className="sum">Rejected. {String(wo.data[1]?.notes || '')}</p> : done ? <p className="sum">{summary(i, wo.data[i])}</p> : <p className="sub">{s.sub}</p>}
                   {done && i === 5 && typeof wo.data[5]?.evidence === 'string' && <img className="evidence" src={String(wo.data[5].evidence)} alt="Test evidence" />}
-                  {now && <StageForm key={`${wo.id}-${i}`} wo={wo} orders={orders} dispatch={dispatch} />}
+                  {now && !touring && <StageForm key={`${wo.id}-${i}`} wo={wo} orders={orders} dispatch={dispatch} />}
+                  {now && touring && <p className="working">{s.role} is completing this step…</p>}
                 </div>
               </li>
             );

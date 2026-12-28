@@ -6,6 +6,9 @@ export type Asset = {
   area: string;
   maker: string;
   criticality: 'A' | 'B' | 'C';
+  /** Sample nominal output per hour, used by the production-loss simulation. */
+  rate: number;
+  unit: string;
 };
 
 export type Part = { name: string; qty: number; cost: number };
@@ -30,13 +33,13 @@ export type WorkOrder = {
 };
 
 export const ASSETS: Asset[] = [
-  { id: 'TF-01', name: 'Tube Filler', area: 'Filling hall A', maker: 'Line 1', criticality: 'A' },
-  { id: 'VF-01', name: 'Vial Filler', area: 'Sterile suite', maker: 'Line 2', criticality: 'A' },
-  { id: 'BF-01', name: 'Bottle Filler', area: 'Filling hall B', maker: 'Line 3', criticality: 'A' },
-  { id: 'BP-01', name: 'Bottle Packer', area: 'Packing hall', maker: 'Line 3', criticality: 'B' },
-  { id: 'VP-01', name: 'Vial Packer', area: 'Packing hall', maker: 'Line 2', criticality: 'B' },
-  { id: 'F30-01', name: '30ml Filler', area: 'Filling hall B', maker: 'Line 4', criticality: 'B' },
-  { id: 'BT-01', name: 'Biotools', area: 'QC laboratory', maker: 'Lab', criticality: 'C' },
+  { id: 'TF-01', name: 'Tube Filler', area: 'Filling hall A', maker: 'Line 1', criticality: 'A', rate: 3000, unit: 'tubes' },
+  { id: 'VF-01', name: 'Vial Filler', area: 'Sterile suite', maker: 'Line 2', criticality: 'A', rate: 6000, unit: 'vials' },
+  { id: 'BF-01', name: 'Bottle Filler', area: 'Filling hall B', maker: 'Line 3', criticality: 'A', rate: 4800, unit: 'bottles' },
+  { id: 'BP-01', name: 'Bottle Packer', area: 'Packing hall', maker: 'Line 3', criticality: 'B', rate: 900, unit: 'cases' },
+  { id: 'VP-01', name: 'Vial Packer', area: 'Packing hall', maker: 'Line 2', criticality: 'B', rate: 5000, unit: 'vials' },
+  { id: 'F30-01', name: '30ml Filler', area: 'Filling hall B', maker: 'Line 4', criticality: 'B', rate: 3600, unit: 'bottles' },
+  { id: 'BT-01', name: 'Biotools', area: 'QC laboratory', maker: 'Lab', criticality: 'C', rate: 40, unit: 'samples' },
 ];
 
 export const assetById = (id: string) => ASSETS.find((a) => a.id === id)!;

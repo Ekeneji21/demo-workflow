@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { now as clockNow } from '../clock';
 import {
   CAUSES, IMPACTS, LABOUR_RATE, PRIORITIES, Part, RISKS, STAGES, StageData, TECHNICIANS, TEST_CHECKS, WorkOrder,
   assetById, fmtHours, money, partsCost, toLocalInput,
@@ -88,7 +89,7 @@ function shrink(file: File): Promise<string> {
 export function StageForm({ wo, orders, dispatch }: { wo: WorkOrder; orders: WorkOrder[]; dispatch: Dispatch }) {
   const n = wo.stage + 1;
   const stage = STAGES[n];
-  const v: StageData = { ...(DEFAULTS[n] || {}), ...(n === 2 && !wo.draft[2]?.when ? { when: toLocalInput(Date.now() + 3600e3) } : {}), ...(wo.draft[n] || {}) };
+  const v: StageData = { ...(DEFAULTS[n] || {}), ...(n === 2 && !wo.draft[2]?.when ? { when: toLocalInput(clockNow() + 3600e3) } : {}), ...(wo.draft[n] || {}) };
   const [tried, setTried] = useState(false);
   const set = (field: string, value: StageData[string]) => dispatch({ type: 'draft', id: wo.id, stage: n, field, value });
   const gaps = missing(n, v);

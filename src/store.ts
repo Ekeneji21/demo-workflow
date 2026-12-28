@@ -1,9 +1,20 @@
 import { useEffect, useReducer } from 'react';
-import { STAGES, StageData, WorkOrder, seed } from './data';
+import { STAGES, StageData, WorkOrder, assetById, seed } from './data';
+import { clock } from './clock';
+import { autoValues, hash01, randomRequest, stageMinutes } from './sim';
 
-const KEY = 'maintenance-workflow-demo-v1';
+const KEY = 'maintenance-workflow-demo-v2';
 
-type State = { orders: WorkOrder[]; nextId: number };
+export type SimEvent = { ts: number; text: string; id?: string; kind: 'new' | 'step' | 'fail' | 'close' | 'reject' };
+
+export type State = {
+  orders: WorkOrder[];
+  nextId: number;
+  /** App time in ms. Follows real time, or runs faster while the simulator is on. */
+  clock: number;
+  sim: { running: boolean; speed: number; breakdowns: boolean };
+  events: SimEvent[];
+};
 
 type Action =
   | { type: 'create'; assetId: string; values: StageData }
@@ -11,6 +22,9 @@ type Action =
   | { type: 'complete'; id: string; stage: number; values: StageData }
   | { type: 'reject'; id: string; values: StageData }
   | { type: 'failTest'; id: string; values: StageData }
+  | { type: 'auto'; id: string; fail?: boolean; advance?: boolean }
+  | { type: 'tick'; dt: number; skip?: string | null }
+  | { type: 'sim'; running?: boolean; speed?: number; breakdowns?: boolean }
   | { type: 'reset' };
 
 declare global {
@@ -19,93 +33,172 @@ declare global {
   }
 }
 
+/** Simulated minutes per real second for each speed setting. */
+export const SPEEDS = [
+  { v: 5, label: '5 min/s' },
+  { v: 20, label: '20 min/s' },
+  { v: 60, label: '1 h/s' },
+];
+
 function fresh(): State {
-  const orders = seed();
+  const t = Date.now();
+  const orders = seed(t);
   const max = Math.max(...orders.map((o) => Number(o.id.slice(3))));
-  return { orders, nextId: max + 1 };
+  return { orders, nextId: max + 1, clock: t, sim: { running: false, speed: 20, breakdowns: true }, events: [] };
+}
+
+function upgrade(s: Partial<State> | undefined): State | null {
+  if (!s || !Array.isArray(s.orders) || typeof s.nextId !== 'number') return null;
+  return {
+    orders: s.orders,
+    nextId: s.nextId,
+    clock: Math.max(Number(s.clock) || 0, Date.now()),
+    sim: { running: false, speed: s.sim?.speed ?? 20, breakdowns: s.sim?.breakdowns ?? true },
+    events: Array.isArray(s.events) ? s.events : [],
+  };
 }
 
 function load(): State {
-  const hot = window.claude?.hot?.data as State | undefined;
-  if (hot && Array.isArray(hot.orders)) return hot;
+  const hot = upgrade(window.claude?.hot?.data as State | undefined);
+  if (hot) return hot;
   try {
     const raw = localStorage.getItem(KEY);
-    if (raw) {
-      const s = JSON.parse(raw) as State;
-      if (Array.isArray(s.orders)) return s;
-    }
+    const s = raw && upgrade(JSON.parse(raw));
+    if (s) return s;
   } catch {
     /* storage unavailable: start from sample data */
   }
   return fresh();
 }
 
+const label = (o: WorkOrder) => `${o.id} ${assetById(o.assetId).name}`;
+
+const ev = (s: State, e: Omit<SimEvent, 'ts'>): SimEvent[] => [{ ts: s.clock, ...e }, ...s.events].slice(0, 60);
+
 const patch = (s: State, id: string, fn: (o: WorkOrder) => WorkOrder): State => ({
   ...s,
   orders: s.orders.map((o) => (o.id === id ? fn(o) : o)),
 });
 
-function reducer(s: State, a: Action): State {
-  const now = Date.now();
-  switch (a.type) {
-    case 'create': {
-      const id = `WO-${s.nextId}`;
-      const wo: WorkOrder = {
-        id,
-        assetId: a.assetId,
-        stage: 0,
-        status: 'open',
-        ts: { 0: now },
-        data: { 0: a.values },
-        draft: {},
-        log: [{ ts: now, text: `${STAGES[0].title} — ${STAGES[0].role}` }],
-      };
-      return { orders: [...s.orders, wo], nextId: s.nextId + 1 };
+function create(s: State, assetId: string, values: StageData): State {
+  const id = `WO-${s.nextId}`;
+  const t = s.clock;
+  const wo: WorkOrder = {
+    id, assetId, stage: 0, status: 'open', ts: { 0: t }, data: { 0: values }, draft: {},
+    log: [{ ts: t, text: `${STAGES[0].title} — ${STAGES[0].role}` }],
+  };
+  const next = { ...s, orders: [...s.orders, wo], nextId: s.nextId + 1 };
+  return { ...next, events: ev(s, { kind: 'new', id, text: `${label(wo)}: ${values.fault}` }) };
+}
+
+function complete(s: State, id: string, n: number, values: StageData): State {
+  const t = s.clock;
+  const o0 = s.orders.find((o) => o.id === id);
+  if (!o0) return s;
+  const next = patch(s, id, (o) => {
+    const draft = { ...o.draft };
+    delete draft[n];
+    return {
+      ...o,
+      stage: n,
+      status: n === 7 ? 'closed' : 'open',
+      ts: { ...o.ts, [n]: t },
+      data: { ...o.data, [n]: values },
+      draft,
+      log: [...o.log, { ts: t, text: `${STAGES[n].title} — ${STAGES[n].role}` }],
+    };
+  });
+  const text = n === 7 ? `${label(o0)} closed` : n === 6 ? `${label(o0)} released back to production` : `${label(o0)}: ${STAGES[n].title.toLowerCase()}`;
+  return { ...next, events: ev(s, { kind: n === 7 ? 'close' : 'step', id, text }) };
+}
+
+function failTest(s: State, id: string, values: StageData): State {
+  const t = s.clock;
+  const o0 = s.orders.find((o) => o.id === id);
+  if (!o0) return s;
+  // A failed functional test sends the order back to repair: stage 5 must be redone.
+  const next = patch(s, id, (o) => {
+    const data = { ...o.data };
+    const ts = { ...o.ts };
+    delete data[4];
+    delete ts[4];
+    return {
+      ...o, stage: 3, data, ts, draft: { 4: { ...(o.data[4] || {}) } },
+      log: [...o.log, { ts: t, text: `Functional test failed: ${String(values.note || 'returned to repair')}` }],
+    };
+  });
+  return { ...next, events: ev(s, { kind: 'fail', id, text: `${label(o0)} failed functional testing, back to repair` }) };
+}
+
+/** Complete the next stage of a work order with simulated values. */
+function auto(s: State, o: WorkOrder, fail?: boolean): State {
+  const n = o.stage + 1;
+  if (o.status !== 'open' || n > 7) return s;
+  const failed = o.log.some((l) => l.text.startsWith('Functional test failed'));
+  const doFail = n === 5 && !failed && (fail ?? hash01(`${o.id}:fail`) < 0.18);
+  const values = autoValues(o, n, s.clock, doFail);
+  return doFail ? failTest(s, o.id, values) : complete(s, o.id, n, values);
+}
+
+function tick(s: State, dt: number, skip?: string | null): State {
+  let next: State = { ...s, clock: s.clock + dt };
+  if (!s.sim.running) return next;
+  // Each role completes its stage once the simulated time for that stage has passed.
+  for (const o of s.orders) {
+    if (o.status !== 'open' || o.id === skip) continue;
+    for (let guard = 0; guard < 8; guard++) {
+      const cur = next.orders.find((x) => x.id === o.id)!;
+      if (cur.status !== 'open' || cur.stage >= 7) break;
+      const last = Math.max(...Object.values(cur.ts));
+      if (next.clock - last < stageMinutes(cur, cur.stage + 1) * 60e3) break;
+      const before = next.clock;
+      next = auto({ ...next, clock: Math.min(before, last + stageMinutes(cur, cur.stage + 1) * 60e3) }, cur);
+      next.clock = before;
     }
+  }
+  // New breakdowns arrive at random, about one every five simulated hours across the plant.
+  if (s.sim.breakdowns) {
+    const hours = dt / 3600e3;
+    if (Math.random() < 1 - Math.exp(-0.2 * hours)) {
+      const busy = new Set(next.orders.filter((o) => o.status === 'open' && o.stage < 6).map((o) => o.assetId));
+      const req = randomRequest();
+      if (!busy.has(req.assetId)) next = create(next, req.assetId, req.values);
+    }
+  }
+  return next;
+}
+
+function reducer(s: State, a: Action): State {
+  switch (a.type) {
+    case 'create':
+      return create(s, a.assetId, a.values);
     case 'draft':
       return patch(s, a.id, (o) => ({
         ...o,
         draft: { ...o.draft, [a.stage]: { ...(o.draft[a.stage] || {}), [a.field]: a.value } },
       }));
     case 'complete':
-      return patch(s, a.id, (o) => {
-        const draft = { ...o.draft };
-        delete draft[a.stage];
-        return {
-          ...o,
-          stage: a.stage,
-          status: a.stage === 7 ? 'closed' : 'open',
-          ts: { ...o.ts, [a.stage]: now },
-          data: { ...o.data, [a.stage]: a.values },
-          draft,
-          log: [...o.log, { ts: now, text: `${STAGES[a.stage].title} — ${STAGES[a.stage].role}` }],
-        };
-      });
-    case 'reject':
-      return patch(s, a.id, (o) => ({
-        ...o,
-        status: 'rejected',
-        data: { ...o.data, 1: a.values },
-        ts: { ...o.ts, 1: now },
-        draft: {},
-        log: [...o.log, { ts: now, text: 'Request rejected by supervisor' }],
+      return complete(s, a.id, a.stage, a.values);
+    case 'reject': {
+      const o0 = s.orders.find((o) => o.id === a.id);
+      const next = patch(s, a.id, (o) => ({
+        ...o, status: 'rejected', data: { ...o.data, 1: a.values }, ts: { ...o.ts, 1: s.clock }, draft: {},
+        log: [...o.log, { ts: s.clock, text: 'Request rejected by supervisor' }],
       }));
+      return o0 ? { ...next, events: ev(s, { kind: 'reject', id: a.id, text: `${label(o0)} rejected at review` }) } : next;
+    }
     case 'failTest':
-      // A failed functional test sends the order back to repair (stage 4 must be redone).
-      return patch(s, a.id, (o) => {
-        const data = { ...o.data };
-        const ts = { ...o.ts };
-        delete data[4];
-        delete ts[4];
-        return {
-          ...o,
-          stage: 3,
-          data,
-          ts,
-          draft: { 4: { ...(o.data[4] || {}) } },
-          log: [...o.log, { ts: now, text: `Functional test failed: ${String(a.values.note || 'returned to repair')}` }],
-        };
-      });
+      return failTest(s, a.id, a.values);
+    case 'auto': {
+      const o = s.orders.find((x) => x.id === a.id);
+      if (!o) return s;
+      // The walkthrough moves the clock on by the time the step would take, so durations stay realistic.
+      return auto(a.advance ? { ...s, clock: s.clock + stageMinutes(o, o.stage + 1) * 60e3 } : s, o, a.fail);
+    }
+    case 'tick':
+      return tick(s, a.dt, a.skip);
+    case 'sim':
+      return { ...s, sim: { ...s.sim, ...Object.fromEntries(Object.entries(a).filter(([k, v]) => k !== 'type' && v !== undefined)) } };
     case 'reset':
       return fresh();
   }
@@ -113,6 +206,7 @@ function reducer(s: State, a: Action): State {
 
 export function useStore() {
   const [state, dispatch] = useReducer(reducer, undefined, load);
+  clock.t = state.clock;
   useEffect(() => {
     try {
       localStorage.setItem(KEY, JSON.stringify(state));
