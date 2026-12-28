@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { now as clockNow } from '../clock';
 import {
   CAUSES, IMPACTS, LABOUR_RATE, PRIORITIES, Part, RISKS, STAGES, StageData, TECHNICIANS, TEST_CHECKS, WorkOrder,
-  assetById, fmtHours, money, partsCost, toLocalInput,
+  SPARES, assetById, fmtHours, money, partsCost, spareByName, toLocalInput,
 } from '../data';
 import type { Dispatch } from '../store';
 import { assetStats, downtimeHours } from '../metrics';
@@ -47,8 +47,8 @@ const FIELDS: Record<number, Field[]> = {
     { f: 'note', l: 'Test notes', type: 'textarea', ph: 'Readings, samples, observations' },
   ],
   6: [
-    { f: 'prod', l: 'Production acceptance (name)', type: 'text', half: true },
-    { f: 'qa', l: 'Quality approval (name)', type: 'text', half: true },
+    { f: 'prod', l: 'Production acceptance by', type: 'text', half: true },
+    { f: 'qa', l: 'Quality approval by', type: 'text', half: true },
     { f: 'fit', l: 'Production accepts equipment back into service', type: 'check' },
     { f: 'gmp', l: 'QA confirms equipment is fit for GMP use', type: 'check' },
   ],
@@ -60,6 +60,7 @@ const DEFAULTS: Record<number, StageData> = {
   2: { tech: TECHNICIANS[0], est: 2, resources: 'Standard tool kit' },
   4: { cause: CAUSES[0], parts: [] },
   5: { result: 'Pass' },
+  6: { prod: 'K. Sibanda', qa: 'P. Chirwa' },
 };
 
 function missing(stage: number, v: StageData) {
@@ -86,7 +87,7 @@ function shrink(file: File): Promise<string> {
   });
 }
 
-export function StageForm({ wo, orders, dispatch }: { wo: WorkOrder; orders: WorkOrder[]; dispatch: Dispatch }) {
+export function StageForm({ wo, orders, dispatch, signer, stock }: { wo: WorkOrder; orders: WorkOrder[]; dispatch: Dispatch; signer: string; stock: Record<string, number> }) {
   const n = wo.stage + 1;
   const stage = STAGES[n];
   const v: StageData = { ...(DEFAULTS[n] || {}), ...(n === 2 && !wo.draft[2]?.when ? { when: toLocalInput(clockNow() + 3600e3) } : {}), ...(wo.draft[n] || {}) };
@@ -99,11 +100,11 @@ export function StageForm({ wo, orders, dispatch }: { wo: WorkOrder; orders: Wor
     setTried(true);
     if (gaps.length) return;
     if (n === 5 && v.result === 'Fail') return dispatch({ type: 'failTest', id: wo.id, values: v });
-    dispatch({ type: 'complete', id: wo.id, stage: n, values: v });
+    dispatch({ type: 'complete', id: wo.id, stage: n, values: v, by: signer });
     setTried(false);
   };
 
-  const label = n === 1 ? 'Approve and send to planning' : n === 5 && v.result === 'Fail' ? 'Record failure and return to repair' : n === 7 ? 'Close work order' : `Complete: ${stage.title.toLowerCase()}`;
+  const label = n === 1 ? 'Approve and send to planning' : n === 5 && v.result === 'Fail' ? 'Record failure and return to repair' : n === 7 ? 'Sign and close work order' : n >= 5 ? `Sign and complete step ${n + 1}` : `Complete step ${n + 1}`;
 
   return (
     <div className="form">
@@ -133,12 +134,22 @@ export function StageForm({ wo, orders, dispatch }: { wo: WorkOrder; orders: Wor
                 <div className="parts">
                   {parts.map((p, i) => (
                     <div className="part" key={i}>
-                      <input aria-label="Part name" placeholder="Part name" value={p.name} onChange={(e) => set('parts', parts.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))} />
+                      <input aria-label="Part name" placeholder="Part from store" list={`spares-${wo.assetId}`} value={p.name} onChange={(e) => {
+                        const sp = spareByName(e.target.value);
+                        set('parts', parts.map((x, j) => (j === i ? { ...x, name: e.target.value, cost: sp ? sp.cost : x.cost } : x)));
+                      }} />
                       <input aria-label="Quantity" type="number" min={0} value={p.qty} onChange={(e) => set('parts', parts.map((x, j) => (j === i ? { ...x, qty: Number(e.target.value) } : x)))} />
                       <input aria-label="Unit cost" type="number" min={0} value={p.cost} onChange={(e) => set('parts', parts.map((x, j) => (j === i ? { ...x, cost: Number(e.target.value) } : x)))} />
                       <button type="button" className="ghost sm" onClick={() => set('parts', parts.filter((_, j) => j !== i))}>Remove</button>
                     </div>
                   ))}
+                  <datalist id={`spares-${wo.assetId}`}>
+                    {SPARES.filter((x) => x.assets.includes(wo.assetId)).map((x) => <option key={x.no} value={x.name}>{x.no} · {stock[x.no] ?? 0} in stock</option>)}
+                  </datalist>
+                  {parts.map((p, i) => {
+                    const sp = spareByName(p.name);
+                    return sp ? <span key={i} className="muted">{sp.no} · bin {sp.bin} · {stock[sp.no] ?? 0} in stock{(stock[sp.no] ?? 0) < p.qty ? ' · not enough stock' : ''}</span> : null;
+                  })}
                   <button type="button" className="ghost sm" onClick={() => set('parts', [...parts, { name: '', qty: 1, cost: 0 }])}>Add part</button>
                 </div>
                 <div className="cost">
@@ -181,6 +192,7 @@ export function StageForm({ wo, orders, dispatch }: { wo: WorkOrder; orders: Wor
 
       <div className="actions">
         <button type="button" className="primary" onClick={submit}>{label}</button>
+        <span className="muted sign">Signed as {signer}</span>
         {n === 1 && (
           <button type="button" className="ghost" onClick={() => dispatch({ type: 'reject', id: wo.id, values: v })}>Reject request</button>
         )}

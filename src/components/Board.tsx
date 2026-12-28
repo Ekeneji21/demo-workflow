@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { ASSETS, PRIORITIES, ROLES, STAGES, WorkOrder, assetById, fmtDay, fmtHours, initials, nextRole, waitingOn } from '../data';
-import { downtimeHours } from '../metrics';
+import { downtimeHours, sla } from '../metrics';
 
 type Tab = 'open' | 'mine' | 'critical' | 'closed' | 'all';
 
@@ -66,6 +66,7 @@ export function Board({ orders, role, onOpen }: { orders: WorkOrder[]; role: str
         <strong>{String(o.data[0]?.fault)}</strong>
         <span className="muted">{a.id} · {a.name}</span>
         <Progress o={o} />
+        {o.status === 'open' && sla(o).label && <span className={`sla s-${sla(o).state}`}>{sla(o).label}</span>}
         <div className="wo-foot">
           <span className="who"><b>{w.tag}</b>{w.text}</span>
           <span className="muted">{o.status === 'closed' ? fmtDay(o.ts[7]) : fmtHours(downtimeHours(o))}</span>
@@ -78,7 +79,7 @@ export function Board({ orders, role, onOpen }: { orders: WorkOrder[]; role: str
     <div className="page">
       <div className="page-head">
         <h1>Work orders</h1>
-        <p className="muted">Track every job from QR fault report to authorised release and close-out · sample plant data</p>
+        <p className="muted">Every job from QR fault report to authorised release and close-out</p>
       </div>
       <div className="tabs" role="tablist">
         {tabs.map((t) => (
@@ -121,10 +122,10 @@ export function Board({ orders, role, onOpen }: { orders: WorkOrder[]; role: str
         <div className="card scroll">
           <table className="list stack">
             <thead>
-              <tr><th>Order</th><th>Fault</th><th>Asset</th><th>Priority</th><th>Step</th><th>Next</th><th>Age</th></tr>
+              <tr><th>Order</th><th>Fault</th><th>Asset</th><th>Priority</th><th>Step</th><th>Next</th><th>SLA</th><th>Age</th></tr>
             </thead>
             <tbody>
-              {shown.length === 0 && <tr><td colSpan={7} className="muted">No work orders match.</td></tr>}
+              {shown.length === 0 && <tr><td colSpan={8} className="muted">No work orders match.</td></tr>}
               {shown.map((o) => (
                 <tr key={o.id} onClick={() => onOpen(o.id)} className={waitingOn(o, role) ? 'mine' : ''}>
                   <td data-l="Order"><button type="button" className="link" onClick={() => onOpen(o.id)}>{o.id}</button></td>
@@ -133,6 +134,7 @@ export function Board({ orders, role, onOpen }: { orders: WorkOrder[]; role: str
                   <td data-l="Priority"><span className={`prio ${prioClass(o.data[1]?.priority)}`}>{prioLabel(o.data[1]?.priority)}</span></td>
                   <td data-l="Step">{o.status === 'rejected' ? 'Rejected' : `${o.stage + 1}. ${STAGES[o.stage].title}`}</td>
                   <td data-l="Next">{who(o, role).text}</td>
+                  <td data-l="SLA">{sla(o).label ? <span className={`sla s-${sla(o).state}`}>{sla(o).label}</span> : '—'}</td>
                   <td data-l="Age">{o.status === 'closed' ? fmtDay(o.ts[7]) : fmtHours(downtimeHours(o))}</td>
                 </tr>
               ))}

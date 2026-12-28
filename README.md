@@ -1,42 +1,44 @@
 # Maintenance workflow demo
 
-A frontend-only React demo of a complete equipment maintenance workflow for a filling and packing plant. It needs no backend: sample data is generated on first load and changes are saved in the browser's localStorage. Use **Reset demo** to start again.
+A front-end demo of a maintenance management system for a filling and packing plant. It runs in the browser only, with a fictional company (Northvale Pharmaceuticals, Harare plant) and six months of sample history.
 
-## Screens
+## Pages
 
-- **Welcome**: introduces the eight-step workflow and signs you in as a role (operator, supervisor, planner, technician, production or QA). Switch role or reset the demo from the user menu.
-- **Overview**: KPIs (availability, equipment down, open orders, downtime, MTTR, output lost), "Needs attention" for your role, the live interactive workflow chart, open jobs by phase, downtime by asset, and the plant simulator.
-- **Work orders**: Open, Waiting on me, Critical and high, Closed and All tabs, search and priority filters, and a Board or List view. Each card shows its progress through the eight steps.
-- **Equipment**: asset cards with QR tags, availability, criticality, MTBF, MTTR, cost, output lost and recent history.
-- **Report fault**: opens from the top bar or from an asset's QR button.
+| Page | What it shows |
+| --- | --- |
+| **Overview** | Availability, equipment down, open jobs, MTTR and SLA compliance, each compared with the previous 30 days. The eight-step workflow with every open job on its step; select a step for details. Your queue and live activity. |
+| **Work orders** | Board (one column per step) or list, with tabs for open, waiting on me, critical, closed. SLA countdown on every job. |
+| **Equipment** | Each asset with its QR tag, status, availability, MTBF, MTTR and history. The *Preventive maintenance* tab lists planned tasks with due dates; one click raises a work order. |
+| **Spares** | Stock on hand against minimum. Parts recorded on a repair are taken from stock, and low items can be reordered; the delivery arrives after the lead time. |
+| **Reports** | Six-month trends for downtime, MTTR, SLA and cost, failure causes and downtime by asset. Copy all work orders as CSV. |
 
-The status bar under the top bar shows equipment down, open jobs, steps waiting on you, jobs in repair and jobs awaiting release.
+**Alerts** in the top bar collect SLA risks and breaches, steps waiting on you, low stock and overdue preventive maintenance.
 
-## The eight stages
+## The eight steps
 
-1. **Maintenance request submitted**: QR code, operator, location, fault
-2. **Supervisor reviews request**: priority, risk, production impact (approve or reject)
-3. **Work order generated**: technician, schedule, resources
-4. **Maintenance work begins**: safety checks, isolation (lock-out tag-out), diagnosis
-5. **Repair and documentation**: labour, parts, root cause, costs
-6. **Functional testing**: inspection, verification, evidence photo (a failed test returns the job to repair)
-7. **Authorised equipment release**: production acceptance, quality approval
-8. **Close work order**: downtime, reliability (MTBF, MTTR, availability), asset history
+1. Maintenance request submitted (QR code, operator, location, fault)
+2. Supervisor reviews request (priority, risk, production impact)
+3. Work order generated (technician, schedule, resources)
+4. Maintenance work begins (safety checks, isolation, diagnosis)
+5. Repair and documentation (labour, parts, root cause, costs)
+6. Functional testing (inspection, verification, evidence). A failed test returns the job to repair.
+7. Authorised equipment release (production acceptance, quality approval)
+8. Close work order (downtime, reliability, asset history)
+
+Each step is signed by the person who completed it, with a time stamp, and appears in the work order's audit trail.
 
 ## Simulation
 
-The overview's workflow chart lays out the eight steps as a live flow chart. Click a step to see who does it, its average time and the orders waiting there. From the chart you can open an order or move it to the next step (that role's entry is simulated). The slowest step is marked.
+On the Overview: **Play / Pause**, a speed (5 min, 20 min or 1 hour of plant time per second), and **Walk through one work order**, which runs a new breakdown through all eight steps.
 
-- **Plant simulator**: speeds up time (5 min, 20 min or 1 hour per second), raises random breakdowns and has each role complete its step, so orders flow through on their own. About 1 in 5 functional tests fails, sending the order back to repair.
-- **Inject breakdown**: raises a fault on a chosen machine.
-- **Walk through one work order**: animates a single order from request to close with its panel open, for presenting.
-- **Plant floor**: live output of each machine against its sample rated output, and output lost to downtime.
+## Service levels
 
-## Assets
-
-Tube Filler, Vial Filler, Bottle Filler, Bottle Packer, Vial Packer, 30ml Filler and Biotools. Each has a QR tag on the **Assets** view; "Scan QR and report a fault" opens a request with the asset and location filled in.
-
-Areas, lines, people, costs and history are illustrative sample data. Edit `src/data.ts` to change them.
+| Priority | Respond (work starts) | Restore (released) |
+| --- | --- | --- |
+| P1 Critical | 30 min | 4 h |
+| P2 High | 2 h | 12 h |
+| P3 Medium | 8 h | 48 h |
+| P4 Low | 24 h | 5 days |
 
 ## Run it
 
@@ -45,17 +47,13 @@ npm install
 npm run dev
 ```
 
-Build a static site into `dist/` (deployable to GitHub Pages, Netlify or Vercel):
-
-```bash
-npm run build
-```
+`npm run build` writes a static site to `dist/`, ready for Vercel, Netlify or any static host.
 
 ## Suggested demo script
 
-1. **Welcome**: walk through the eight steps, then sign in as the maintenance supervisor.
-2. **Overview**: click through the workflow chart, then press **Walk through one work order** or start the simulator at 1 h/s.
-3. **Work orders**: show the tabs, Board and List, and the step-progress bars.
-4. **Equipment**: show the QR tags, availability, MTBF and history, then click **Scan QR · report fault** on the Tube Filler.
-5. Submit the request. The new work order opens; take it through supervisor review, planning, safety and isolation, repair with parts, functional testing, release and close.
-6. Back on **Equipment**, the Tube Filler's history, MTBF and cost have updated.
+1. Sign in as **Supervisor**. Point at the overview figures and the workflow.
+2. Open **Alerts**, then the job past its SLA.
+3. Press **Walk through one work order** and let it run to closure.
+4. Switch role to **Operator**, go to **Equipment**, press *Scan QR · report fault* on the Vial Filler.
+5. Switch to **Supervisor** and approve it; follow it through the steps, recording a part from stock.
+6. Show **Spares** (stock went down), **Preventive maintenance**, and **Reports**.

@@ -78,7 +78,7 @@ export const repairCost = (d: StageData | undefined) =>
 const H = 3600e3;
 const D = 24 * H;
 
-type SeedSpec = {
+export type SeedSpec = {
   asset: string;
   stage: number;
   ago: number; // hours since the request was submitted
@@ -94,9 +94,9 @@ type SeedSpec = {
   status?: Status;
 };
 
-let seq = 1040;
+let seq = 1000;
 
-function build(s: SeedSpec, now: number): WorkOrder {
+export function build(s: SeedSpec, now: number): WorkOrder {
   const a = assetById(s.asset);
   const t0 = now - s.ago * H;
   const span = s.downtime ?? Math.max(1, s.ago);
@@ -130,8 +130,8 @@ function build(s: SeedSpec, now: number): WorkOrder {
   };
 }
 
-export function seed(now = Date.now()): WorkOrder[] {
-  seq = 1040;
+export function seed(now = Date.now(), history: SeedSpec[] = []): WorkOrder[] {
+  seq = 1000;
   const closed: SeedSpec[] = [
     { asset: 'TF-01', stage: 7, ago: 80 * 24, downtime: 6.5, fault: 'Crimp jaws not sealing tube ends', type: 'Mechanical', operator: 'A. Phiri', cause: 'Wear', hours: 4, parts: [{ name: 'Crimp jaw set', qty: 1, cost: 320 }] },
     { asset: 'TF-01', stage: 7, ago: 41 * 24, downtime: 3.2, fault: 'Tube orientation sensor dropping tubes', type: 'Sensor or control', operator: 'A. Phiri', cause: 'Misalignment', hours: 1.5 },
@@ -153,7 +153,8 @@ export function seed(now = Date.now()): WorkOrder[] {
     { asset: 'BF-01', stage: 5, ago: 9, fault: 'Filling pump leaking at seal', type: 'Mechanical', operator: 'G. Mutasa', priority: 'P2 High', cause: 'Wear', hours: 2, parts: [{ name: 'Pump mechanical seal', qty: 1, cost: 150 }] },
     { asset: 'VF-01', stage: 6, ago: 11, fault: 'Checkweigher rejecting good vials', type: 'Sensor or control', operator: 'N. Zulu', priority: 'P1 Critical', impact: 'Line stopped', cause: 'Software or PLC', hours: 2.5 },
   ];
-  return [...closed.map((s) => build(s, now)), ...open.map((s) => build(s, now))];
+  const past = [...closed, ...history].sort((a, b) => b.ago - a.ago);
+  return [...past.map((s) => build(s, now)), ...open.map((s) => build(s, now))];
 }
 
 // ---------- Helpers ----------
@@ -200,3 +201,66 @@ export const initials = (name: string) => name.split(/[\s.]+/).filter(Boolean).m
 export const nextRole = (o: WorkOrder) => (o.status === 'open' && o.stage < 7 ? STAGES[o.stage + 1].role : null);
 
 export const waitingOn = (o: WorkOrder, role: string) => !!nextRole(o)?.split(' and ').includes(role);
+
+// ---------- Plant, service levels, preventive maintenance and spares (sample data) ----------
+
+export const PLANT = { company: 'Northvale Pharmaceuticals', site: 'Harare plant', code: 'HRE-01' };
+
+/** Response target: request to work starting. Restore target: request to authorised release. Hours. */
+export const SLA: Record<string, { respond: number; restore: number }> = {
+  'P1 Critical': { respond: 0.5, restore: 4 },
+  'P2 High': { respond: 2, restore: 12 },
+  'P3 Medium': { respond: 8, restore: 48 },
+  'P4 Low': { respond: 24, restore: 120 },
+};
+
+export type PmTask = { id: string; assetId: string; title: string; every: number; hours: number; skill: string };
+
+export const PM_TASKS: PmTask[] = [
+  { id: 'PM-101', assetId: 'TF-01', title: 'Crimp jaw and sealer head inspection', every: 30, hours: 2, skill: 'Mechanical' },
+  { id: 'PM-102', assetId: 'TF-01', title: 'Hot air heater calibration', every: 90, hours: 3, skill: 'Electrical' },
+  { id: 'PM-201', assetId: 'VF-01', title: 'Needle alignment and stopper bowl clean', every: 14, hours: 2, skill: 'Mechanical' },
+  { id: 'PM-202', assetId: 'VF-01', title: 'Checkweigher load cell calibration', every: 30, hours: 1.5, skill: 'Instrumentation' },
+  { id: 'PM-301', assetId: 'BF-01', title: 'Piston seal replacement, all heads', every: 60, hours: 4, skill: 'Mechanical' },
+  { id: 'PM-302', assetId: 'BF-01', title: 'Capper torque verification', every: 30, hours: 1, skill: 'Instrumentation' },
+  { id: 'PM-401', assetId: 'BP-01', title: 'Carton erector vacuum system service', every: 30, hours: 2, skill: 'Pneumatic' },
+  { id: 'PM-501', assetId: 'VP-01', title: 'Labeller sensor clean and gap test', every: 14, hours: 1, skill: 'Instrumentation' },
+  { id: 'PM-601', assetId: 'F30-01', title: 'Nozzle O-ring change and drip test', every: 30, hours: 1.5, skill: 'Mechanical' },
+  { id: 'PM-602', assetId: 'F30-01', title: 'Conveyor belt tension and tracking', every: 60, hours: 1, skill: 'Mechanical' },
+  { id: 'PM-701', assetId: 'BT-01', title: 'Incubator temperature mapping', every: 90, hours: 4, skill: 'Instrumentation' },
+  { id: 'PM-702', assetId: 'BT-01', title: 'Pipetting robot axis lubrication', every: 30, hours: 1, skill: 'Mechanical' },
+];
+
+/** Days since each task was last done, at the start of the demo. */
+export const PM_LAST: Record<string, number> = {
+  'PM-101': 33, 'PM-102': 40, 'PM-201': 9, 'PM-202': 31, 'PM-301': 12, 'PM-302': 26,
+  'PM-401': 18, 'PM-501': 15, 'PM-601': 22, 'PM-602': 58, 'PM-701': 70, 'PM-702': 4,
+};
+
+export type Spare = { no: string; name: string; bin: string; min: number; stock: number; cost: number; lead: number; assets: string[] };
+
+export const SPARES: Spare[] = [
+  { no: 'SP-1001', name: 'Crimp jaw set', bin: 'A-01-03', min: 1, stock: 2, cost: 320, lead: 5, assets: ['TF-01'] },
+  { no: 'SP-1002', name: 'Photo-eye sensor', bin: 'C-02-01', min: 2, stock: 4, cost: 140, lead: 3, assets: ['TF-01'] },
+  { no: 'SP-1003', name: 'Heater element', bin: 'B-03-02', min: 1, stock: 1, cost: 210, lead: 7, assets: ['TF-01'] },
+  { no: 'SP-2001', name: 'Bowl track liner', bin: 'A-02-01', min: 1, stock: 1, cost: 210, lead: 10, assets: ['VF-01'] },
+  { no: 'SP-2002', name: 'Needle holder', bin: 'A-02-04', min: 4, stock: 6, cost: 65, lead: 4, assets: ['VF-01'] },
+  { no: 'SP-2003', name: 'Load cell', bin: 'C-01-02', min: 1, stock: 0, cost: 380, lead: 14, assets: ['VF-01'] },
+  { no: 'SP-3001', name: 'Piston seal kit', bin: 'A-03-02', min: 6, stock: 10, cost: 48, lead: 3, assets: ['BF-01'] },
+  { no: 'SP-3002', name: 'Torque sensor', bin: 'C-03-01', min: 1, stock: 2, cost: 185, lead: 7, assets: ['BF-01'] },
+  { no: 'SP-3003', name: 'Pump mechanical seal', bin: 'A-03-05', min: 2, stock: 1, cost: 150, lead: 5, assets: ['BF-01'] },
+  { no: 'SP-4001', name: 'Suction cup set', bin: 'D-01-01', min: 16, stock: 40, cost: 6, lead: 2, assets: ['BP-01'] },
+  { no: 'SP-4002', name: 'Cutter blade', bin: 'D-01-03', min: 2, stock: 3, cost: 85, lead: 3, assets: ['BP-01'] },
+  { no: 'SP-5001', name: 'Label gap sensor', bin: 'C-04-02', min: 1, stock: 2, cost: 120, lead: 5, assets: ['VP-01'] },
+  { no: 'SP-5002', name: 'Star wheel', bin: 'A-05-01', min: 1, stock: 1, cost: 410, lead: 21, assets: ['VP-01'] },
+  { no: 'SP-6001', name: 'Nozzle O-ring', bin: 'D-02-02', min: 24, stock: 60, cost: 4, lead: 2, assets: ['F30-01'] },
+  { no: 'SP-6002', name: 'Drive belt', bin: 'D-02-05', min: 1, stock: 2, cost: 95, lead: 4, assets: ['F30-01'] },
+  { no: 'SP-7001', name: 'Heater controller', bin: 'C-05-01', min: 1, stock: 1, cost: 260, lead: 10, assets: ['BT-01'] },
+  { no: 'SP-7002', name: 'Limit switch', bin: 'C-05-03', min: 2, stock: 5, cost: 45, lead: 3, assets: ['BT-01'] },
+];
+
+export const spareByName = (name: string) => SPARES.find((p) => p.name.toLowerCase() === name.trim().toLowerCase());
+
+/** Default signer for a role, used when the simulator completes a step. */
+export const signerFor = (role: string) =>
+  role.split(' and ').map((r) => ROLES.find((x) => x.id === r)).filter(Boolean).map((r) => `${r!.name} (${r!.title})`).join(', ');

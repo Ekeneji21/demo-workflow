@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
-import { ASSETS, Asset, WorkOrder, fmtDay, fmtHours, money } from '../data';
+import { ASSETS, Asset, D, PM_TASKS, WorkOrder, assetById, fmtDay, fmtHours, money } from '../data';
+import { now } from '../clock';
 import { assetState, assetStats, downtimeHours } from '../metrics';
 
 function QR({ text }: { text: string }) {
@@ -53,23 +54,77 @@ function AssetCard({ a, orders, onReport, onOpen }: { a: Asset; orders: WorkOrde
   );
 }
 
-export function Assets(props: { orders: WorkOrder[]; onReport: (id: string) => void; onOpen: (id: string) => void }) {
+function PmTable({ orders, pmDone, onRaise, onOpen }: { orders: WorkOrder[]; pmDone: Record<string, number>; onRaise: (id: string) => void; onOpen: (id: string) => void }) {
+  const t = now();
+  const rows = PM_TASKS.map((p) => {
+    const due = (pmDone[p.id] ?? t) + p.every * D;
+    const days = Math.floor((due - t) / D);
+    const wo = orders.find((o) => o.status === 'open' && o.data[0]?.pmId === p.id);
+    return { p, due, days, wo };
+  }).sort((a, b) => a.due - b.due);
+  const overdue = rows.filter((r) => r.days < 0).length;
+  return (
+    <>
+      <p className="muted pm-sum">{overdue} overdue · {rows.filter((r) => r.days >= 0 && r.days <= 7).length} due in the next 7 days · {PM_TASKS.length} tasks</p>
+      <div className="card scroll">
+        <table className="list stack">
+          <thead><tr><th>Task</th><th>Asset</th><th>Every</th><th>Last done</th><th>Next due</th><th>Status</th><th></th></tr></thead>
+          <tbody>
+            {rows.map(({ p, due, days, wo }) => (
+              <tr key={p.id}>
+                <td data-l="Task"><strong>{p.id}</strong> {p.title}<br /><span className="muted">{p.skill} · {p.hours} h</span></td>
+                <td data-l="Asset">{assetById(p.assetId).name}</td>
+                <td data-l="Every">{p.every} days</td>
+                <td data-l="Last done">{fmtDay(pmDone[p.id] ?? t)}</td>
+                <td data-l="Next due">{fmtDay(due)}</td>
+                <td data-l="Status">
+                  <span className={`chip ${days < 0 ? 's-down' : days <= 7 ? 's-fault' : 's-running'}`}>
+                    {days < 0 ? `Overdue ${-days} d` : days === 0 ? 'Due today' : days <= 7 ? `Due in ${days} d` : 'Scheduled'}
+                  </span>
+                </td>
+                <td data-l="">
+                  {wo ? <button type="button" className="link" onClick={() => onOpen(wo.id)}>{wo.id} open</button>
+                    : <button type="button" className="ghost sm" onClick={() => onRaise(p.id)}>Raise work order</button>}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </>
+  );
+}
+
+export function Assets(props: { orders: WorkOrder[]; pmDone: Record<string, number>; onRaisePm: (id: string) => void; onReport: (id: string) => void; onOpen: (id: string) => void }) {
+  const [tab, setTab] = useState<'assets' | 'pm'>('assets');
   const [area, setArea] = useState('All');
   const areas = ['All', ...Array.from(new Set(ASSETS.map((a) => a.area)))];
   return (
     <div className="page">
-      <div className="page-head">
-        <h1>Equipment register</h1>
-        <p className="muted">Every tagged asset, its QR code, reliability and service history · sample plant data</p>
+      <div className="page-head split">
+        <div>
+          <h1>Equipment</h1>
+          <p className="muted">Tagged assets, their condition and their preventive maintenance plan</p>
+        </div>
+        <div className="seg" role="tablist">
+          <button type="button" role="tab" aria-selected={tab === 'assets'} className={tab === 'assets' ? 'on' : ''} onClick={() => setTab('assets')}>Assets</button>
+          <button type="button" role="tab" aria-selected={tab === 'pm'} className={tab === 'pm' ? 'on' : ''} onClick={() => setTab('pm')}>Preventive maintenance</button>
+        </div>
       </div>
-      <div className="tabs pills">
-        {areas.map((x) => (
-          <button key={x} type="button" className={area === x ? 'on' : ''} onClick={() => setArea(x)}>{x}</button>
-        ))}
-      </div>
-      <div className="assets">
-        {ASSETS.filter((a) => area === 'All' || a.area === area).map((a) => <AssetCard key={a.id} a={a} {...props} />)}
-      </div>
+      {tab === 'pm' ? (
+        <PmTable orders={props.orders} pmDone={props.pmDone} onRaise={props.onRaisePm} onOpen={props.onOpen} />
+      ) : (
+        <>
+          <div className="tabs pills">
+            {areas.map((x) => (
+              <button key={x} type="button" className={area === x ? 'on' : ''} onClick={() => setArea(x)}>{x}</button>
+            ))}
+          </div>
+          <div className="assets">
+            {ASSETS.filter((a) => area === 'All' || a.area === area).map((a) => <AssetCard key={a.id} a={a} orders={props.orders} onReport={props.onReport} onOpen={props.onOpen} />)}
+          </div>
+        </>
+      )}
     </div>
   );
 }

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ROLES, STAGES } from '../data';
+import { PLANT, ROLES, STAGES } from '../data';
 
 export function SignIn({ onEnter }: { onEnter: (role: string) => void }) {
   const [role, setRole] = useState('Supervisor');
@@ -8,11 +8,14 @@ export function SignIn({ onEnter }: { onEnter: (role: string) => void }) {
       <section className="si-art">
         <div className="si-in">
           <div className="brand">
-            <span className="mark">MW</span>
-            <strong>Maintenance workflow</strong>
+            <span className="mark">N</span>
+            <div>
+              <strong>{PLANT.company}</strong>
+              <span>{PLANT.site} · Maintenance</span>
+            </div>
           </div>
-          <h1>Every breakdown, from QR scan to release, in one view.</h1>
-          <p>Built around how a filling and packing plant works: supervisor review, safe isolation, functional testing, authorised release and a full asset history.</p>
+          <h1>Maintenance workflow</h1>
+          <p>Every breakdown follows the same eight steps, from the operator's QR scan to authorised release.</p>
           <ol className="si-steps" aria-label="The eight-step maintenance workflow">
             {STAGES.map((st, i) => (
               <li key={i} className={`tone-${st.tone}`}>
@@ -24,19 +27,19 @@ export function SignIn({ onEnter }: { onEnter: (role: string) => void }) {
               </li>
             ))}
           </ol>
-          <p className="si-note">Includes a plant simulator with random breakdowns, a guided walkthrough, and downtime, MTBF and production-loss reporting.</p>
+          
         </div>
       </section>
       <section className="si-form">
         <form className="si-card" onSubmit={(e) => { e.preventDefault(); onEnter(role); }}>
-          <h2>Welcome back</h2>
-          <p className="muted">Demo pharmaceutical plant</p>
+          <h2>Sign in</h2>
+          <p className="muted">Choose a role to see the workflow from that person's side.</p>
           <label className="lab" htmlFor="si-role">Sign in as</label>
           <select id="si-role" value={role} onChange={(e) => setRole(e.target.value)}>
             {ROLES.map((r) => <option key={r.id} value={r.id}>{r.title} · {r.name}</option>)}
           </select>
           <button type="submit" className="primary wide">Enter demo</button>
-          <p className="muted">Demonstration with sample data. No real accounts or plant connection.</p>
+          <p className="muted">Demo environment. {PLANT.company} is fictional and all data is sample data.</p>
         </form>
       </section>
     </div>

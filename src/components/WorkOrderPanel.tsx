@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { Part, STAGES, StageData, WorkOrder, assetById, fmtDate, fmtHours, money, repairCost } from '../data';
 import type { Dispatch } from '../store';
-import { downtimeHours } from '../metrics';
+import { downtimeHours, sla } from '../metrics';
 import { StageForm } from './StageForm';
 
 function summary(i: number, d: StageData | undefined): string {
@@ -23,7 +23,7 @@ function summary(i: number, d: StageData | undefined): string {
   return '';
 }
 
-export function WorkOrderPanel({ wo, orders, dispatch, onClose, touring }: { wo: WorkOrder; orders: WorkOrder[]; dispatch: Dispatch; onClose: () => void; touring?: boolean }) {
+export function WorkOrderPanel({ wo, orders, dispatch, onClose, touring, signer, stock }: { wo: WorkOrder; orders: WorkOrder[]; dispatch: Dispatch; onClose: () => void; touring?: boolean; signer: string; stock: Record<string, number> }) {
   const a = assetById(wo.assetId);
   const ref = useRef<HTMLDivElement>(null);
   const open = wo.status === 'open' && wo.stage < 7;
@@ -57,7 +57,7 @@ export function WorkOrderPanel({ wo, orders, dispatch, onClose, touring }: { wo:
           <div><span>Status</span><strong className={`st-${status.toLowerCase()}`}>{status}</strong></div>
           <div><span>Priority</span><strong>{String(wo.data[1]?.priority ?? 'Awaiting review')}</strong></div>
           <div><span>{wo.ts[6] ? 'Downtime' : 'Elapsed'}</span><strong>{fmtHours(downtimeHours(wo))}</strong></div>
-          <div><span>Cost</span><strong>{money(repairCost(wo.data[4]))}</strong></div>
+          <div><span>Service level</span><strong className={`sla-tx s-${sla(wo).state}`}>{sla(wo).label || '—'}</strong></div>
         </div>
 
         {touring && (
@@ -78,9 +78,9 @@ export function WorkOrderPanel({ wo, orders, dispatch, onClose, touring }: { wo:
                     <strong>{s.title}</strong>
                     {wo.ts[i] && <span className="muted">{fmtDate(wo.ts[i])}</span>}
                   </div>
-                  {rejected ? <p className="sum">Rejected. {String(wo.data[1]?.notes || '')}</p> : done ? <p className="sum">{summary(i, wo.data[i])}</p> : <p className="sub">{s.sub}</p>}
+                  {rejected ? <p className="sum">Rejected. {String(wo.data[1]?.notes || '')}</p> : done ? <><p className="sum">{summary(i, wo.data[i])}</p>{wo.data[i]?.signedBy && i > 0 ? <p className="signed">Signed by {String(wo.data[i]?.signedBy)}</p> : null}</> : <p className="sub">{s.sub}</p>}
                   {done && i === 5 && typeof wo.data[5]?.evidence === 'string' && <img className="evidence" src={String(wo.data[5].evidence)} alt="Test evidence" />}
-                  {now && !touring && <StageForm key={`${wo.id}-${i}`} wo={wo} orders={orders} dispatch={dispatch} />}
+                  {now && !touring && <StageForm key={`${wo.id}-${i}`} wo={wo} orders={orders} dispatch={dispatch} signer={signer} stock={stock} />}
                   {now && touring && <p className="working">{s.role} is completing this step…</p>}
                 </div>
               </li>
@@ -89,7 +89,7 @@ export function WorkOrderPanel({ wo, orders, dispatch, onClose, touring }: { wo:
         </ol>
 
         <section className="log">
-          <h4>Activity</h4>
+          <h4>Audit trail</h4>
           <ul>
             {[...wo.log].reverse().map((l, i) => (
               <li key={i}><span className="muted">{fmtDate(l.ts)}</span> {l.text}</li>

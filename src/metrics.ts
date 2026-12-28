@@ -1,5 +1,5 @@
 import { now as clockNow } from './clock';
-import { ASSETS, D, H, WorkOrder, assetById, repairCost } from './data';
+import { ASSETS, D, H, SLA, WorkOrder, assetById, repairCost } from './data';
 
 export const WINDOW_DAYS = 90;
 
@@ -57,4 +57,71 @@ export function fleetStats(orders: WorkOrder[], now = clockNow()) {
   const per = ASSETS.map((a) => assetStats(a.id, orders, now));
   const availability = per.reduce((s, p) => s + p.availability, 0) / per.length;
   return { open: open.length, down, mttr, cost30, availability, closed: closed.length };
+}
+
+// ---------- Service levels ----------
+
+export type SlaState = 'ok' | 'risk' | 'breach' | 'met' | 'missed' | 'none';
+
+/** The SLA clock that matters now: response until work starts, then restore until release. */
+export function sla(o: WorkOrder, now = clockNow()) {
+  const t = SLA[String(o.data[1]?.priority)];
+  if (!t || o.status === 'rejected') return { state: 'none' as SlaState, label: '', left: 0 };
+  const start = o.ts[0];
+  if (o.ts[6]) {
+    const ok = (o.ts[6] - start) / H <= t.restore;
+    return { state: (ok ? 'met' : 'missed') as SlaState, label: ok ? 'SLA met' : 'SLA missed', left: 0 };
+  }
+  const respond = !o.ts[3];
+  const target = respond ? t.respond : t.restore;
+  const used = (now - start) / H;
+  const left = target - used;
+  const state: SlaState = left < 0 ? 'breach' : used / target > 0.75 ? 'risk' : 'ok';
+  const what = respond ? 'response' : 'restore';
+  const label = left < 0 ? `${what} overdue ${fmtShort(-left)}` : `${what} ${fmtShort(left)} left`;
+  return { state, label, left };
+}
+
+const fmtShort = (h: number) => {
+  const m = Math.max(1, Math.round(h * 60));
+  return m < 60 ? `${m}m` : m < 48 * 60 ? `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m` : `${Math.round(m / 1440)}d`;
+};
+
+/** Share of closed orders, requested in the window, that were restored within target. */
+export function slaCompliance(orders: WorkOrder[], from: number, to: number) {
+  const xs = orders.filter((o) => o.ts[6] && o.ts[0] >= from && o.ts[0] < to && o.data[1]?.priority);
+  if (!xs.length) return NaN;
+  return xs.filter((o) => sla(o).state === 'met').length / xs.length;
+}
+
+// ---------- Period comparisons and monthly series ----------
+
+/** Downtime hours, job count, MTTR and cost for orders requested in [from, to). */
+export function period(orders: WorkOrder[], from: number, to: number) {
+  const xs = orders.filter((o) => o.status !== 'rejected' && o.ts[0] >= from && o.ts[0] < to);
+  const closed = xs.filter((o) => o.ts[6]);
+  const down = xs.reduce((s, o) => s + downtimeHours(o, Math.min(to, clockNow())), 0);
+  return {
+    jobs: xs.length,
+    down,
+    mttr: closed.length ? closed.reduce((s, o) => s + downtimeHours(o), 0) / closed.length : NaN,
+    cost: xs.reduce((s, o) => s + repairCost(o.data[4]), 0),
+    availability: 1 - down / (((to - from) / H) * ASSETS.length),
+    sla: slaCompliance(orders, from, to),
+  };
+}
+
+export function months(orders: WorkOrder[], n = 6, now = clockNow()) {
+  const d = new Date(now);
+  return Array.from({ length: n }, (_, i) => {
+    const start = new Date(d.getFullYear(), d.getMonth() - (n - 1 - i), 1).getTime();
+    const end = new Date(d.getFullYear(), d.getMonth() - (n - 2 - i), 1).getTime();
+    return { label: new Date(start).toLocaleDateString(undefined, { month: 'short' }), ...period(orders, start, Math.min(end, now)) };
+  });
+}
+
+export function causes(orders: WorkOrder[], from: number) {
+  const m = new Map<string, number>();
+  for (const o of orders) if (o.ts[0] >= from && o.data[4]?.cause) m.set(String(o.data[4].cause), (m.get(String(o.data[4].cause)) || 0) + 1);
+  return [...m.entries()].sort((a, b) => b[1] - a[1]);
 }

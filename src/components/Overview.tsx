@@ -1,16 +1,8 @@
 import { useState } from 'react';
-import { ASSETS, D, ROLES, STAGES, WorkOrder, assetById, fmtHours, money, waitingOn } from '../data';
+import { ASSETS, D, PLANT, ROLES, STAGES, WorkOrder, assetById, fmtHours, waitingOn } from '../data';
 import { SPEEDS, type Dispatch, type State } from '../store';
-import { assetState, assetStats, downtimeHours, fleetStats, lossFactor, unitsLost } from '../metrics';
-import { randomRequest } from '../sim';
+import { assetState, downtimeHours, period, sla } from '../metrics';
 import { now } from '../clock';
-
-const PHASES = [
-  { tone: 'req', label: 'Request and planning', stages: [0, 1, 2] },
-  { tone: 'work', label: 'Work and repair', stages: [3, 4] },
-  { tone: 'test', label: 'Functional testing', stages: [5] },
-  { tone: 'rel', label: 'Release', stages: [6] },
-];
 
 /** Average time each step took over the last 90 days. */
 function stageTimes(orders: WorkOrder[]) {
@@ -22,252 +14,189 @@ function stageTimes(orders: WorkOrder[]) {
   });
 }
 
-const age = (o: WorkOrder) => fmtHours(downtimeHours(o));
+/** Change against the previous period. `good` says which direction is an improvement. */
+function Delta({ cur, prev, good, fmt }: { cur: number; prev: number; good: 'up' | 'down'; fmt: (n: number) => string }) {
+  if (!isFinite(cur) || !isFinite(prev) || Math.abs(cur - prev) < 1e-9) return <em className="delta">no change vs previous 30 days</em>;
+  const up = cur > prev;
+  const better = up === (good === 'up');
+  return <em className={`delta ${better ? 'better' : 'worse'}`}>{up ? '▲' : '▼'} {fmt(Math.abs(cur - prev))} vs previous 30 days</em>;
+}
 
 export function Overview({ state, dispatch, role, onOpen, onTour, touring }: {
   state: State; dispatch: Dispatch; role: string; onOpen: (id: string) => void; onTour: () => void; touring: boolean;
 }) {
   const { orders, sim, events } = state;
+  const t = now();
   const live = orders.filter((o) => o.status === 'open' && o.stage < 7);
-  const k = fleetStats(orders);
   const times = stageTimes(orders);
-  const slowest = times.reduce((b, t, i) => (t > (times[b] || 0) ? i : b), 1);
+  const slowest = times.reduce((b, x, i) => (x > (times[b] || 0) ? i : b), 1);
   const mine = live.filter((o) => waitingOn(o, role));
   const me = ROLES.find((r) => r.id === role)!;
-  const [sel, setSel] = useState<number | null>(() => {
-    const first = live.find((o) => waitingOn(o, role));
-    return first ? first.stage : null;
-  });
-  const [inject, setInject] = useState(ASSETS[0].id);
-  const month = orders.filter((o) => o.status !== 'rejected' && o.ts[0] >= now() - 30 * D).reduce((s, o) => s + downtimeHours(o), 0);
-  const notAvail = ASSETS.filter((a) => assetState(a.id, orders) === 'Down').length;
-  const lost = orders.filter((o) => o.ts[0] >= now() - 30 * D).reduce((s, o) => s + unitsLost(o), 0);
-
-  const phaseCounts = PHASES.map((p) => live.filter((o) => p.stages.includes(o.stage)).length);
-  const total = phaseCounts.reduce((a, b) => a + b, 0);
-  let acc = 0;
-  const C = 2 * Math.PI * 42;
-
-  const down = ASSETS.map((a) => ({ a, h: assetStats(a.id, orders).down })).sort((x, y) => y.h - x.h);
-  const maxDown = Math.max(1, ...down.map((d) => d.h));
+  const [sel, setSel] = useState<number | null>(null);
+  const cur = period(orders, t - 30 * D, t);
+  const prev = period(orders, t - 60 * D, t - 30 * D);
+  const down = ASSETS.filter((a) => assetState(a.id, orders) === 'Down').length;
+  const breached = live.filter((o) => sla(o).state === 'breach').length;
+  const pct = (n: number) => `${(n * 100).toFixed(1)}%`;
+  const pts = (n: number) => `${(n * 100).toFixed(1)} pts`;
+  const d = new Date(state.clock);
 
   return (
     <div className="page">
-      <section className="hero">
-        <div className="hero-text">
-          <h1>{live.length} work orders in progress across {ASSETS.length} production assets</h1>
-          <p>
-            {mine.length ? `${mine.length} step${mine.length > 1 ? 's' : ''} waiting on you as ${me.title.toLowerCase()}.` : `Nothing is waiting on you as ${me.title.toLowerCase()}.`} Every fault follows the same eight controlled steps.
-          </p>
+      <div className="page-head split">
+        <div>
+          <h1>Overview</h1>
+          <p className="muted">{PLANT.site} · {d.getHours() >= 6 && d.getHours() < 18 ? 'Day shift' : 'Night shift'} · {d.toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</p>
         </div>
-        <div className="kpis">
-          <div><span>Equipment availability</span><strong>{(k.availability * 100).toFixed(1)}%</strong><em>last 90 days</em></div>
-          <div><span>Equipment not available</span><strong className={notAvail ? 'alert' : ''}>{notAvail}</strong><em>of {ASSETS.length} assets</em></div>
-          <div><span>Open work orders</span><strong>{k.open}</strong><em>{live.filter((o) => o.data[1]?.priority === 'P1 Critical').length} critical</em></div>
-          <div><span>Downtime this month</span><strong>{fmtHours(month)}</strong><em>all equipment</em></div>
-          <div><span>MTTR, 90 days</span><strong>{fmtHours(k.mttr)}</strong><em>request to release</em></div>
-          <div><span>Output lost, 30 days</span><strong>{lost >= 1e5 ? `${Math.round(lost / 1000)}k` : lost.toLocaleString()}</strong><em>units · cost {money(k.cost30)}</em></div>
+        <div className="simbar" aria-label="Simulation">
+          <span className="simbar-l">Simulation</span>
+          <button type="button" className={sim.running ? 'dark' : 'primary'} onClick={() => dispatch({ type: 'sim', running: !sim.running })}>
+            {sim.running ? 'Pause' : 'Play'}
+          </button>
+          <div className="seg" role="group" aria-label="Simulation speed">
+            {SPEEDS.map((x) => (
+              <button key={x.v} type="button" className={sim.speed === x.v ? 'on' : ''} aria-pressed={sim.speed === x.v} onClick={() => dispatch({ type: 'sim', speed: x.v })}>{x.label}</button>
+            ))}
+          </div>
+          <button type="button" className="ghost" onClick={onTour} disabled={touring}>{touring ? 'Walkthrough running…' : 'Walk through one work order'}</button>
         </div>
-      </section>
+      </div>
+
+      <div className="kpis">
+        <div className="kpi">
+          <span>Availability, 30 days</span>
+          <strong>{pct(cur.availability)}</strong>
+          <Delta cur={cur.availability} prev={prev.availability} good="up" fmt={pts} />
+        </div>
+        <div className="kpi">
+          <span>Equipment down now</span>
+          <strong className={down ? 'bad' : ''}>{down} <small>of {ASSETS.length}</small></strong>
+          <em className="delta">{down ? ASSETS.filter((a) => assetState(a.id, orders) === 'Down').map((a) => a.id).join(', ') : 'all running'}</em>
+        </div>
+        <div className="kpi">
+          <span>Open work orders</span>
+          <strong>{live.length}</strong>
+          <em className={`delta ${breached ? 'worse' : ''}`}>{breached ? `${breached} past SLA` : 'all within SLA'}</em>
+        </div>
+        <div className="kpi">
+          <span>Mean time to repair, 30 days</span>
+          <strong>{fmtHours(cur.mttr)}</strong>
+          <Delta cur={cur.mttr} prev={prev.mttr} good="down" fmt={fmtHours} />
+        </div>
+        <div className="kpi">
+          <span>Restored within SLA, 30 days</span>
+          <strong>{isFinite(cur.sla) ? pct(cur.sla) : '—'}</strong>
+          <Delta cur={cur.sla} prev={prev.sla} good="up" fmt={pts} />
+        </div>
+      </div>
 
       <div className="ov">
-        {/* ---------- Left column ---------- */}
-        <div className="ov-left">
-          <div className="card">
-            <h3>Needs attention</h3>
-            {mine.length === 0 && <p className="muted">No steps are waiting on {me.title.toLowerCase()} right now.</p>}
-            <ul className="attn">
-              {mine.slice(0, 5).map((o) => {
-                const n = o.stage + 1;
+        <section className="card">
+          <div className="card-head">
+            <h2>Maintenance workflow</h2>
+            <span className="muted">{live.length} open · select a step for details</span>
+          </div>
+          <ol className="chart">
+            {STAGES.map((s, i) => {
+              const here = i === 7
+                ? orders.filter((o) => o.status === 'closed').sort((a, b) => b.ts[7] - a.ts[7]).slice(0, 3)
+                : live.filter((o) => o.stage === i);
+              const forMe = here.some((o) => waitingOn(o, role));
+              const open = sel === i;
+              return (
+                <li key={i} className={`node${here.length && i < 7 ? ' busy' : ''}${open ? ' open' : ''}`}>
+                  <button type="button" className="node-main" aria-expanded={open} onClick={() => setSel(open ? null : i)}>
+                    <span className="node-n">{i + 1}</span>
+                    <span className="node-text">
+                      <strong>{s.title}</strong>
+                      <span>{s.sub}</span>
+                    </span>
+                    <span className="node-meta">
+                      {forMe && <span className="you">Your action</span>}
+                      <span className="cnt">{i === 7 ? `${here.length} recent` : here.length}</span>
+                    </span>
+                  </button>
+                  {!open && here.length > 0 && i < 7 && (
+                    <div className="tokens">
+                      {here.map((o) => (
+                        <button key={`${o.id}-${o.stage}`} type="button" className={`token s-${sla(o).state}`} onClick={() => onOpen(o.id)} title={String(o.data[0]?.fault)}>
+                          {o.id} · {o.assetId}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  {open && (
+                    <div className="node-detail">
+                      <div className="nd-facts">
+                        <div><span>Done by</span><strong>{s.role}</strong></div>
+                        <div><span>Average time, 90 days</span><strong>{i === 0 ? 'At scan' : fmtHours(times[i])}{i === slowest ? ' (slowest step)' : ''}</strong></div>
+                        <div><span>Next</span><strong>{i === 7 ? 'Asset history updated' : STAGES[i + 1].title}</strong></div>
+                      </div>
+                      {here.length === 0 && <p className="muted">No work orders at this step.</p>}
+                      <ul className="nd-list">
+                        {here.map((o) => {
+                          const sl = sla(o);
+                          return (
+                            <li key={o.id}>
+                              <div>
+                                <strong>{o.id} · {assetById(o.assetId).name}</strong>
+                                <span className="muted">{String(o.data[0]?.fault)} · {String(o.data[1]?.priority || 'Not prioritised')} · {fmtHours(downtimeHours(o))}</span>
+                                {sl.label && i < 7 && <span className={`sla s-${sl.state}`}>{sl.label}</span>}
+                              </div>
+                              <div className="nd-act">
+                                <button type="button" className="ghost sm" onClick={() => onOpen(o.id)}>Open</button>
+                                {i < 7 && <button type="button" className="ghost sm" onClick={() => dispatch({ type: 'auto', id: o.id, advance: true })}>Move to step {i + 2}</button>}
+                              </div>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    </div>
+                  )}
+                </li>
+              );
+            })}
+          </ol>
+        </section>
+
+        <aside className="ov-side">
+          <section className="card">
+            <div className="card-head">
+              <h2>Your queue</h2>
+              <span className="muted">{me.title}</span>
+            </div>
+            {mine.length === 0 && <p className="muted">Nothing is waiting on you.</p>}
+            <ul className="queue">
+              {mine.slice(0, 6).map((o) => {
+                const sl = sla(o);
                 return (
                   <li key={o.id}>
-                    <button type="button" onClick={() => onOpen(o.id)} className={`tone-${STAGES[n].tone}`}>
-                      <span className="badge-n">{n + 1}</span>
-                      <span>
-                        <strong>{o.assetId} · {String(o.data[0]?.fault)}</strong>
-                        <em>{STAGES[n].title} · your action</em>
-                      </span>
+                    <button type="button" onClick={() => onOpen(o.id)}>
+                      <span className="q-top"><strong>{o.id} · {o.assetId}</strong>{sl.label && <span className={`sla s-${sl.state}`}>{sl.label}</span>}</span>
+                      <span className="q-fault">{String(o.data[0]?.fault)}</span>
+                      <span className="muted">Step {o.stage + 2}: {STAGES[o.stage + 1].title}</span>
                     </button>
                   </li>
                 );
               })}
             </ul>
-          </div>
-        </div>
+          </section>
 
-        {/* ---------- Centre: interactive workflow ---------- */}
-        <div className="ov-mid">
-          <div className="card">
+          <section className="card">
             <div className="card-head">
-              <h3>Maintenance workflow <span className="muted">· live · click a step</span></h3>
-              <span className="muted">{live.length} open</span>
+              <h2>Activity</h2>
+              {sim.running && <span className="live">Live</span>}
             </div>
-            <ol className="chart">
-              {STAGES.map((s, i) => {
-                const here = i === 7
-                  ? orders.filter((o) => o.status === 'closed').sort((a, b) => b.ts[7] - a.ts[7]).slice(0, 4)
-                  : live.filter((o) => o.stage === i);
-                const forMe = here.some((o) => waitingOn(o, role));
-                const open = sel === i;
-                return (
-                  <li key={i} className={`node tone-${s.tone}${here.length && i < 7 ? ' busy' : ''}${open ? ' open' : ''}`}>
-                    <button type="button" className="node-main" aria-expanded={open} onClick={() => setSel(open ? null : i)}>
-                      <span className="node-n">{i + 1}</span>
-                      <span className="node-text">
-                        <strong>{s.title}</strong>
-                        <span>{s.sub}</span>
-                      </span>
-                      <span className="node-meta">
-                        {forMe && <span className="you">Your action</span>}
-                        <span className="cnt">{here.length}{i === 7 ? ' recent' : ''}</span>
-                      </span>
-                    </button>
-                    {!open && here.length > 0 && (
-                      <div className="tokens">
-                        {here.map((o) => (
-                          <button key={`${o.id}-${o.stage}`} type="button" className={`token${o.data[1]?.priority === 'P1 Critical' ? ' hot' : ''}`} onClick={() => onOpen(o.id)} title={String(o.data[0]?.fault)}>
-                            {o.id} · {o.assetId}
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                    {open && (
-                      <div className="node-detail">
-                        <div className="nd-facts">
-                          <div><span>Done by</span><strong>{s.role}</strong></div>
-                          <div><span>Average time</span><strong>{i === 0 ? 'At scan' : fmtHours(times[i])}{i === slowest ? ' · slowest' : ''}</strong></div>
-                          <div><span>{i === 7 ? 'Closed, 90 days' : 'Next step'}</span><strong>{i === 7 ? k.closed : STAGES[i + 1].title}</strong></div>
-                        </div>
-                        {here.length === 0 && <p className="muted">No work orders are at this step. {i === 0 ? 'Report a fault or inject a breakdown to add one.' : ''}</p>}
-                        <ul className="nd-list">
-                          {here.map((o) => {
-                            const a = assetById(o.assetId);
-                            const pr = o.data[1]?.priority as string | undefined;
-                            return (
-                              <li key={o.id}>
-                                <div>
-                                  <strong>{o.id} · {a.name}</strong>
-                                  <span className="muted">{String(o.data[0]?.fault)} · {pr ? pr : 'Not yet prioritised'} · {age(o)}</span>
-                                </div>
-                                <div className="nd-act">
-                                  <button type="button" className="ghost sm" onClick={() => onOpen(o.id)}>Open</button>
-                                  {i < 7 && (
-                                    <button type="button" className="dark sm" onClick={() => dispatch({ type: 'auto', id: o.id, advance: true })} title={`Simulate ${STAGES[i + 1].role} completing this step`}>
-                                      Move to step {i + 2}
-                                    </button>
-                                  )}
-                                </div>
-                              </li>
-                            );
-                          })}
-                        </ul>
-                      </div>
-                    )}
-                  </li>
-                );
-              })}
-            </ol>
-          </div>
-
-          <div className="pair">
-            <div className="card">
-              <h3>Open jobs by phase</h3>
-              <div className="donut-wrap">
-                <svg viewBox="0 0 100 100" className="donut" role="img" aria-label={`${total} open jobs by phase`}>
-                  <circle cx="50" cy="50" r="42" className="d-bg" />
-                  {PHASES.map((p, i) => {
-                    const len = total ? (phaseCounts[i] / total) * C : 0;
-                    const el = <circle key={p.tone} cx="50" cy="50" r="42" className={`d-seg tone-${p.tone}`} strokeDasharray={`${len} ${C - len}`} strokeDashoffset={-acc} />;
-                    acc += len;
-                    return el;
-                  })}
-                  <text x="50" y="55" textAnchor="middle">{total}</text>
-                </svg>
-                <ul className="legend">
-                  {PHASES.map((p, i) => (
-                    <li key={p.tone} className={`tone-${p.tone}`}><i />{p.label}<strong>{phaseCounts[i]}</strong></li>
-                  ))}
-                </ul>
-              </div>
-            </div>
-            <div className="card">
-              <h3>Downtime by asset, 90 days</h3>
-              <ul className="bars">
-                {down.map(({ a, h }) => (
-                  <li key={a.id}>
-                    <span>{a.name}</span>
-                    <div><i style={{ width: `${(h / maxDown) * 100}%` }} /></div>
-                    <strong>{fmtHours(h)}</strong>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          </div>
-        </div>
-
-        {/* ---------- Right column: simulator ---------- */}
-        <aside className="ov-right">
-          <div className="card sim">
-            <div className="card-head">
-              <h3>Plant simulator</h3>
-              <span className={`pill-st${sim.running ? ' on' : ''}`}>{sim.running ? 'Running' : 'Paused'}</span>
-            </div>
-            <p className="muted">Speeds up time, raises random breakdowns and plays each role, so orders move through the workflow on their own. Sim time {new Date(state.clock).toLocaleString(undefined, { weekday: 'short', hour: '2-digit', minute: '2-digit' })}.</p>
-            <button type="button" className="primary wide" onClick={() => dispatch({ type: 'sim', running: !sim.running })}>
-              {sim.running ? 'Pause simulation' : 'Start simulation'}
-            </button>
-            <div className="seg" role="group" aria-label="Simulation speed">
-              {SPEEDS.map((x) => (
-                <button key={x.v} type="button" className={sim.speed === x.v ? 'on' : ''} aria-pressed={sim.speed === x.v} onClick={() => dispatch({ type: 'sim', speed: x.v })}>{x.label}</button>
-              ))}
-            </div>
-            <label className="check" htmlFor="sim-breakdowns">
-              <input id="sim-breakdowns" type="checkbox" checked={sim.breakdowns} onChange={(e) => dispatch({ type: 'sim', breakdowns: e.target.checked })} />
-              <span>Random breakdowns</span>
-            </label>
-            <div className="row">
-              <select id="sim-inject" aria-label="Asset to break down" value={inject} onChange={(e) => setInject(e.target.value)}>
-                {ASSETS.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
-              </select>
-              <button type="button" className="ghost" onClick={() => { const r = randomRequest(inject); dispatch({ type: 'create', assetId: r.assetId, values: r.values }); setSel(0); }}>
-                Inject breakdown
-              </button>
-            </div>
-            <button type="button" className="ghost wide" onClick={onTour} disabled={touring}>
-              {touring ? 'Walkthrough running…' : 'Walk through one work order'}
-            </button>
-          </div>
-
-          <div className="card">
-            <h3>Plant floor</h3>
-            <ul className="floor">
-              {ASSETS.map((a) => {
-                const st = assetState(a.id, orders);
-                const o = live.find((x) => x.assetId === a.id && x.stage < 6);
-                const out = o ? Math.round(a.rate * (1 - lossFactor(o))) : a.rate;
-                return (
-                  <li key={a.id} className={`m m-${st.split(' ')[0].toLowerCase()}`}>
-                    <div className="m-top"><strong>{a.name}</strong><span className="chip">{st}</span></div>
-                    <div className="m-bar"><i style={{ width: `${(out / a.rate) * 100}%` }} /></div>
-                    <span className="muted">{out.toLocaleString()} / {a.rate.toLocaleString()} {a.unit} per hour</span>
-                  </li>
-                );
-              })}
-            </ul>
-          </div>
-
-          <div className="card">
-            <h3>Live events</h3>
-            {events.length === 0 && <p className="muted">Start the simulation or inject a breakdown to see events here.</p>}
+            {events.length === 0 && <p className="muted">Press Play to run the plant. Breakdowns and each step will appear here.</p>}
             <ul className="feed">
-              {[...events].sort((a, b) => b.ts - a.ts).slice(0, 12).map((e, i) => (
+              {[...events].sort((a, b) => b.ts - a.ts).slice(0, 10).map((e, i) => (
                 <li key={`${e.ts}-${i}`} className={`e-${e.kind}`}>
                   <span className="muted">{new Date(e.ts).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}</span>
                   {e.id ? <button type="button" onClick={() => onOpen(e.id!)}>{e.text}</button> : <span>{e.text}</span>}
                 </li>
               ))}
             </ul>
-          </div>
+          </section>
         </aside>
       </div>
     </div>

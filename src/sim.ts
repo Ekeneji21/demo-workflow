@@ -1,6 +1,6 @@
 // Plant simulator: generates breakdowns and plays each role so work orders move through the eight stages on their own.
 import {
-  ASSETS, CAUSES, FAULT_TYPES, PRIORITIES, Part, StageData, TECHNICIANS, TEST_CHECKS, WorkOrder, assetById, toLocalInput,
+  ASSETS, CAUSES, FAULT_TYPES, PRIORITIES, Part, SeedSpec, StageData, TECHNICIANS, TEST_CHECKS, WorkOrder, assetById, toLocalInput,
 } from './data';
 
 /** Deterministic 0..1 value from a string, so a work order's simulated timings don't jitter between ticks. */
@@ -12,7 +12,7 @@ export function hash01(s: string) {
 
 const pick = <T,>(xs: T[], r = Math.random()) => xs[Math.floor(r * xs.length) % xs.length];
 
-const FAULTS: Record<string, [string, string, Part][]> = {
+export const FAULTS: Record<string, [string, string, Part][]> = {
   'TF-01': [
     ['Tube orientation sensor misreading', 'Sensor or control', { name: 'Photo-eye sensor', qty: 1, cost: 140 }],
     ['Crimp jaws leaving open tube ends', 'Mechanical', { name: 'Crimp jaw set', qty: 1, cost: 320 }],
@@ -103,4 +103,35 @@ export function autoValues(wo: WorkOrder, n: number, at: number, failTest = fals
       return { note: 'Returned to service. Asset history updated.' };
   }
   return {};
+}
+
+/**
+ * Six months of closed breakdown history for the sample plant. Downtime per job falls over time,
+ * as it would after a plant introduces a controlled workflow.
+ */
+export function history(): SeedSpec[] {
+  const out: SeedSpec[] = [];
+  const gap: Record<string, number> = { A: 16, B: 24, C: 34 };
+  for (const a of ASSETS) {
+    let day = 178 - Math.floor(hash01(`${a.id}:start`) * 10);
+    let k = 0;
+    while (day > 12) {
+      const r = hash01(`${a.id}:${k}`);
+      const [fault, type, part] = FAULTS[a.id][k % FAULTS[a.id].length];
+      const trend = 0.75 + (day / 180) * 0.75; // older jobs took longer
+      const p1 = a.criticality === 'A' && r < 0.35;
+      out.push({
+        asset: a.id, stage: 7, ago: day * 24 + Math.floor(r * 10), fault, type, operator: OPERATORS[a.id],
+        priority: p1 ? 'P1 Critical' : a.criticality === 'C' ? 'P3 Medium' : 'P2 High',
+        impact: p1 ? 'Line stopped' : a.criticality === 'C' ? 'No production impact' : 'Reduced output',
+        cause: CAUSES[Math.floor(hash01(`${a.id}:c${k}`) * 6)],
+        hours: 1 + Math.round(r * 6) / 2,
+        parts: r < 0.75 ? [part] : [],
+        downtime: Math.round((2 + r * 7) * trend * 10) / 10,
+      });
+      day -= Math.round(gap[a.criticality] * (day < 92 ? 1.5 : 1) * (0.6 + hash01(`${a.id}:g${k}`) * 0.8));
+      k++;
+    }
+  }
+  return out;
 }

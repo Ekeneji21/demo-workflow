@@ -1,11 +1,11 @@
 import { useEffect, useReducer } from 'react';
-import { STAGES, StageData, WorkOrder, assetById, seed } from './data';
+import { PM_LAST, PM_TASKS, Part, SPARES, STAGES, StageData, WorkOrder, assetById, seed, signerFor, spareByName } from './data';
 import { clock } from './clock';
-import { autoValues, hash01, randomRequest, stageMinutes } from './sim';
+import { autoValues, hash01, history, randomRequest, stageMinutes } from './sim';
 
-const KEY = 'maintenance-workflow-demo-v2';
+const KEY = 'maintenance-workflow-demo-v3';
 
-export type SimEvent = { ts: number; text: string; id?: string; kind: 'new' | 'step' | 'fail' | 'close' | 'reject' };
+export type SimEvent = { ts: number; text: string; id?: string; kind: 'new' | 'step' | 'fail' | 'close' | 'reject' | 'stock' | 'pm' };
 
 export type State = {
   orders: WorkOrder[];
@@ -14,17 +14,26 @@ export type State = {
   clock: number;
   sim: { running: boolean; speed: number; breakdowns: boolean };
   events: SimEvent[];
+  /** When each preventive task was last completed. */
+  pmDone: Record<string, number>;
+  /** Spare parts on hand, by part number. */
+  stock: Record<string, number>;
+  /** Purchase orders on the way, by part number. */
+  onOrder: Record<string, { qty: number; eta: number; po: string }>;
+  nextPo: number;
 };
 
 type Action =
   | { type: 'create'; assetId: string; values: StageData }
   | { type: 'draft'; id: string; stage: number; field: string; value: StageData[string] }
-  | { type: 'complete'; id: string; stage: number; values: StageData }
+  | { type: 'complete'; id: string; stage: number; values: StageData; by?: string }
   | { type: 'reject'; id: string; values: StageData }
   | { type: 'failTest'; id: string; values: StageData }
   | { type: 'auto'; id: string; fail?: boolean; advance?: boolean }
   | { type: 'tick'; dt: number; skip?: string | null }
   | { type: 'sim'; running?: boolean; speed?: number; breakdowns?: boolean }
+  | { type: 'raisePm'; pmId: string; by: string }
+  | { type: 'reorder'; no: string; qty: number }
   | { type: 'reset' };
 
 declare global {
@@ -42,14 +51,21 @@ export const SPEEDS = [
 
 function fresh(): State {
   const t = Date.now();
-  const orders = seed(t);
+  const orders = seed(t, history());
   const max = Math.max(...orders.map((o) => Number(o.id.slice(3))));
-  return { orders, nextId: max + 1, clock: t, sim: { running: false, speed: 20, breakdowns: true }, events: [] };
+  return {
+    orders, nextId: max + 1, clock: t, sim: { running: false, speed: 20, breakdowns: true }, events: [],
+    pmDone: Object.fromEntries(PM_TASKS.map((p) => [p.id, t - PM_LAST[p.id] * 864e5])),
+    stock: Object.fromEntries(SPARES.map((p) => [p.no, p.stock])),
+    onOrder: { 'SP-2003': { qty: 2, eta: t + 3 * 864e5, po: 'PO-7731' } },
+    nextPo: 7732,
+  };
 }
 
 function upgrade(s: Partial<State> | undefined): State | null {
-  if (!s || !Array.isArray(s.orders) || typeof s.nextId !== 'number') return null;
+  if (!s || !Array.isArray(s.orders) || typeof s.nextId !== 'number' || !s.stock || !s.pmDone) return null;
   return {
+    pmDone: s.pmDone, stock: s.stock, onOrder: s.onOrder || {}, nextPo: s.nextPo || 7732,
     orders: s.orders,
     nextId: s.nextId,
     clock: Math.max(Number(s.clock) || 0, Date.now()),
@@ -91,7 +107,7 @@ function create(s: State, assetId: string, values: StageData): State {
   return { ...next, events: ev(s, { kind: 'new', id, text: `${label(wo)}: ${values.fault}` }) };
 }
 
-function complete(s: State, id: string, n: number, values: StageData): State {
+function complete(s: State, id: string, n: number, values: StageData, by?: string): State {
   const t = s.clock;
   const o0 = s.orders.find((o) => o.id === id);
   if (!o0) return s;
@@ -103,13 +119,29 @@ function complete(s: State, id: string, n: number, values: StageData): State {
       stage: n,
       status: n === 7 ? 'closed' : 'open',
       ts: { ...o.ts, [n]: t },
-      data: { ...o.data, [n]: values },
+      data: { ...o.data, [n]: { ...values, signedBy: by || signerFor(STAGES[n].role) } },
       draft,
-      log: [...o.log, { ts: t, text: `${STAGES[n].title} — ${STAGES[n].role}` }],
+      log: [...o.log, { ts: t, text: `${STAGES[n].title} — signed by ${by || signerFor(STAGES[n].role)}` }],
     };
   });
   const text = n === 7 ? `${label(o0)} closed` : n === 6 ? `${label(o0)} released back to production` : `${label(o0)}: ${STAGES[n].title.toLowerCase()}`;
-  return { ...next, events: ev(s, { kind: n === 7 ? 'close' : 'step', id, text }) };
+  let out: State = { ...next, events: ev(s, { kind: n === 7 ? 'close' : 'step', id, text }) };
+  // Repair records draw the parts used from the store.
+  if (n === 4) {
+    const stock = { ...out.stock };
+    for (const p of (values.parts as Part[]) || []) {
+      const sp = spareByName(p.name);
+      if (sp) {
+        stock[sp.no] = Math.max(0, (stock[sp.no] ?? 0) - (Number(p.qty) || 0));
+        if (stock[sp.no] <= sp.min) out = { ...out, events: ev(out, { kind: 'stock', text: `${sp.name} (${sp.no}) at ${stock[sp.no]}, below minimum ${sp.min}` }) };
+      }
+    }
+    out = { ...out, stock };
+  }
+  // Closing a preventive work order resets that task's due date.
+  const pmId = o0.data[0]?.pmId as string | undefined;
+  if (n === 7 && pmId) out = { ...out, pmDone: { ...out.pmDone, [pmId]: t } };
+  return out;
 }
 
 function failTest(s: State, id: string, values: StageData): State {
@@ -142,6 +174,15 @@ function auto(s: State, o: WorkOrder, fail?: boolean): State {
 
 function tick(s: State, dt: number, skip?: string | null): State {
   let next: State = { ...s, clock: s.clock + dt };
+  // Purchase orders arrive once their lead time has passed.
+  for (const [no, o] of Object.entries(next.onOrder)) {
+    if (next.clock >= o.eta) {
+      const sp = SPARES.find((p) => p.no === no)!;
+      const onOrder = { ...next.onOrder };
+      delete onOrder[no];
+      next = { ...next, onOrder, stock: { ...next.stock, [no]: (next.stock[no] ?? 0) + o.qty }, events: ev(next, { kind: 'stock', text: `${o.po} received: ${o.qty} × ${sp.name} into ${sp.bin}` }) };
+    }
+  }
   if (!s.sim.running) return next;
   // Each role completes its stage once the simulated time for that stage has passed.
   for (const o of s.orders) {
@@ -178,7 +219,26 @@ function reducer(s: State, a: Action): State {
         draft: { ...o.draft, [a.stage]: { ...(o.draft[a.stage] || {}), [a.field]: a.value } },
       }));
     case 'complete':
-      return complete(s, a.id, a.stage, a.values);
+      return complete(s, a.id, a.stage, a.values, a.by);
+    case 'raisePm': {
+      const pm = PM_TASKS.find((p) => p.id === a.pmId);
+      if (!pm) return s;
+      const as = assetById(pm.assetId);
+      const next = create(s, pm.assetId, {
+        operator: a.by, location: `${as.area}, ${as.maker}`, faultType: 'Preventive', fault: `${pm.id} ${pm.title}`, pmId: pm.id, scanned: false,
+      });
+      return { ...next, events: ev(next, { kind: 'pm', id: `WO-${s.nextId}`, text: `Preventive work order raised for ${pm.id}` }) };
+    }
+    case 'reorder': {
+      const sp = SPARES.find((p) => p.no === a.no);
+      if (!sp || s.onOrder[a.no]) return s;
+      const po = `PO-${s.nextPo}`;
+      return {
+        ...s, nextPo: s.nextPo + 1,
+        onOrder: { ...s.onOrder, [a.no]: { qty: a.qty, eta: s.clock + sp.lead * 864e5, po } },
+        events: ev(s, { kind: 'stock', text: `${po} raised for ${a.qty} × ${sp.name}, due in ${sp.lead} days` }),
+      };
+    }
     case 'reject': {
       const o0 = s.orders.find((o) => o.id === a.id);
       const next = patch(s, a.id, (o) => ({
