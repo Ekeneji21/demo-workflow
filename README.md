@@ -2,6 +2,16 @@
 
 A frontend-only React demo of a complete equipment maintenance workflow for a filling and packing plant. It needs no backend: sample data is generated on first load and changes are saved in the browser's localStorage. Use **Reset demo** to start again.
 
+## Screens
+
+- **Welcome**: introduces the eight-step workflow and signs you in as a role (operator, supervisor, planner, technician, production or QA). Switch role or reset the demo from the user menu.
+- **Overview**: KPIs (availability, equipment down, open orders, downtime, MTTR, output lost), "Needs attention" for your role, the live interactive workflow chart, open jobs by phase, downtime by asset, and the plant simulator.
+- **Work orders**: Open, Waiting on me, Critical and high, Closed and All tabs, search and priority filters, and a Board or List view. Each card shows its progress through the eight steps.
+- **Equipment**: asset cards with QR tags, availability, criticality, MTBF, MTTR, cost, output lost and recent history.
+- **Report fault**: opens from the top bar or from an asset's QR button.
+
+The status bar under the top bar shows equipment down, open jobs, steps waiting on you, jobs in repair and jobs awaiting release.
+
 ## The eight stages
 
 1. **Maintenance request submitted**: QR code, operator, location, fault
@@ -15,7 +25,7 @@ A frontend-only React demo of a complete equipment maintenance workflow for a fi
 
 ## Simulation
 
-The **Workflow** view lays out the eight stages as a live flow chart, showing each open work order in the stage it has reached and the average time each step takes. The slowest step is marked.
+The overview's workflow chart lays out the eight steps as a live flow chart. Click a step to see who does it, its average time and the orders waiting there. From the chart you can open an order or move it to the next step (that role's entry is simulated). The slowest step is marked.
 
 - **Plant simulator**: speeds up time (5 min, 20 min or 1 hour per second), raises random breakdowns and has each role complete its step, so orders flow through on their own. About 1 in 5 functional tests fails, sending the order back to repair.
 - **Inject breakdown**: raises a fault on a chosen machine.
@@ -43,7 +53,9 @@ npm run build
 
 ## Suggested demo script
 
-1. **Work orders**: walk the eight columns, which match the eight stages.
-2. **Assets**: show the QR tags, availability, MTBF and history, then click **Scan QR and report a fault** on the Tube Filler.
-3. Submit the request. The new work order opens; take it through supervisor review, planning, safety and isolation, repair with parts, functional testing, release and close.
-4. Back on **Assets**, the Tube Filler's history, MTBF and cost have updated.
+1. **Welcome**: walk through the eight steps, then sign in as the maintenance supervisor.
+2. **Overview**: click through the workflow chart, then press **Walk through one work order** or start the simulator at 1 h/s.
+3. **Work orders**: show the tabs, Board and List, and the step-progress bars.
+4. **Equipment**: show the QR tags, availability, MTBF and history, then click **Scan QR · report fault** on the Tube Filler.
+5. Submit the request. The new work order opens; take it through supervisor review, planning, safety and isolation, repair with parts, functional testing, release and close.
+6. Back on **Equipment**, the Tube Filler's history, MTBF and cost have updated.

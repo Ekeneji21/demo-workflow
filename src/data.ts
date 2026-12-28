@@ -44,17 +44,17 @@ export const ASSETS: Asset[] = [
 
 export const assetById = (id: string) => ASSETS.find((a) => a.id === id)!;
 
-export type Stage = { title: string; sub: string; role: string; tone: 'blue' | 'slate' | 'steel' | 'navy' };
+export type Stage = { title: string; sub: string; role: string; tone: 'req' | 'work' | 'test' | 'rel' };
 
 export const STAGES: Stage[] = [
-  { title: 'Maintenance request submitted', sub: 'QR code · Operator · Location · Fault', role: 'Operator', tone: 'blue' },
-  { title: 'Supervisor reviews request', sub: 'Priority · Risk · Production impact', role: 'Supervisor', tone: 'blue' },
-  { title: 'Work order generated', sub: 'Technician · Schedule · Resources', role: 'Planner', tone: 'blue' },
-  { title: 'Maintenance work begins', sub: 'Safety checks · Isolation · Diagnosis', role: 'Technician', tone: 'slate' },
-  { title: 'Repair and documentation', sub: 'Labour · Parts · Root cause · Costs', role: 'Technician', tone: 'slate' },
-  { title: 'Functional testing', sub: 'Inspection · Verification · Evidence', role: 'Technician and QA', tone: 'steel' },
-  { title: 'Authorised equipment release', sub: 'Production acceptance · Quality approval', role: 'Production and QA', tone: 'navy' },
-  { title: 'Close work order', sub: 'Downtime · Reliability · Asset history', role: 'Supervisor', tone: 'navy' },
+  { title: 'Maintenance request submitted', sub: 'QR code · Operator · Location · Fault', role: 'Operator', tone: 'req' },
+  { title: 'Supervisor reviews request', sub: 'Priority · Risk · Production impact', role: 'Supervisor', tone: 'req' },
+  { title: 'Work order generated', sub: 'Technician · Schedule · Resources', role: 'Planner', tone: 'req' },
+  { title: 'Maintenance work begins', sub: 'Safety checks · Isolation · Diagnosis', role: 'Technician', tone: 'work' },
+  { title: 'Repair and documentation', sub: 'Labour · Parts · Root cause · Costs', role: 'Technician', tone: 'work' },
+  { title: 'Functional testing', sub: 'Inspection · Verification · Evidence', role: 'Technician and QA', tone: 'test' },
+  { title: 'Authorised equipment release', sub: 'Production acceptance · Quality approval', role: 'Production and QA', tone: 'rel' },
+  { title: 'Close work order', sub: 'Downtime · Reliability · Asset history', role: 'Supervisor', tone: 'rel' },
 ];
 
 export const PRIORITIES = ['P1 Critical', 'P2 High', 'P3 Medium', 'P4 Low'];
@@ -179,3 +179,24 @@ export function fmtHours(h: number) {
 export const money = (n: number) => `$${n.toLocaleString(undefined, { maximumFractionDigits: 0 })}`;
 
 export { H, D };
+
+// ---------- Roles ----------
+
+export type Role = { id: string; name: string; title: string };
+
+/** Demo sign-in roles. A stage is "waiting on" a role when the stage's role names it. */
+export const ROLES: Role[] = [
+  { id: 'Operator', name: 'A. Phiri', title: 'Plant operator' },
+  { id: 'Supervisor', name: 'S. Mlambo', title: 'Maintenance supervisor' },
+  { id: 'Planner', name: 'C. Banda', title: 'Maintenance planner' },
+  { id: 'Technician', name: 'T. Moyo', title: 'Technician' },
+  { id: 'Production', name: 'K. Sibanda', title: 'Production manager' },
+  { id: 'QA', name: 'P. Chirwa', title: 'Quality assurance' },
+];
+
+export const initials = (name: string) => name.split(/[\s.]+/).filter(Boolean).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
+
+/** The role that must act next on an open work order, or null if none. */
+export const nextRole = (o: WorkOrder) => (o.status === 'open' && o.stage < 7 ? STAGES[o.stage + 1].role : null);
+
+export const waitingOn = (o: WorkOrder, role: string) => !!nextRole(o)?.split(' and ').includes(role);

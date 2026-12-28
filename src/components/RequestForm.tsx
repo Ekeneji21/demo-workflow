@@ -2,13 +2,13 @@ import { useEffect, useState } from 'react';
 import { ASSETS, FAULT_TYPES, assetById } from '../data';
 import type { Dispatch } from '../store';
 
-const blank = (assetId: string) => {
+const blank = (assetId: string, operator = '') => {
   const a = assetById(assetId);
-  return { assetId, operator: '', location: `${a.area}, ${a.maker}`, faultType: FAULT_TYPES[0], fault: '' };
+  return { assetId, operator, location: `${a.area}, ${a.maker}`, faultType: FAULT_TYPES[0], fault: '' };
 };
 
-export function RequestForm({ scanned, dispatch, onDone }: { scanned: string | null; dispatch: Dispatch; onDone: () => void }) {
-  const [v, setV] = useState(() => blank(scanned || ASSETS[0].id));
+export function RequestForm({ scanned, operator = '', dispatch, onDone }: { scanned: string | null; operator?: string; dispatch: Dispatch; onDone: () => void }) {
+  const [v, setV] = useState(() => blank(scanned || ASSETS[0].id, operator));
   const [tried, setTried] = useState(false);
 
   useEffect(() => {
@@ -36,7 +36,7 @@ export function RequestForm({ scanned, dispatch, onDone }: { scanned: string | n
   };
 
   return (
-    <section className="band request">
+    <section className="request">
       <div className="req-intro">
         <h2>Report a fault</h2>
         <p>Operators scan the QR tag on the machine, or choose it here. The request goes straight to the supervisor for review.</p>
